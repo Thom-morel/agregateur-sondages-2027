@@ -151,12 +151,53 @@ def fraicheur(date_sondage, date_ref, demi_vie_jours):
     return 0.5 ** (jours / demi_vie_jours)
 
 
+def marge_incertitude(points, moyenne):
+    """Demi-largeur de la marge d'incertitude à 95 % de la moyenne pondérée
+    d'un bloc, en points. points = liste de (score, poids, n_retenu).
+
+    Principe (erreur-type d'une moyenne pondérée) :
+      1. dispersion = écart observé entre les sondages autour de la moyenne,
+         pondéré comme la moyenne elle-même. Elle capte le bruit
+         d'échantillonnage, les écarts entre instituts et les mouvements
+         récents de l'opinion ;
+      2. plancher : jamais moins que l'erreur d'échantillonnage théorique
+         p(100 − p)/n. Sans lui, un bloc mesuré par un seul sondage, ou par
+         des sondages identiques par hasard, aurait une marge nulle ;
+      3. on divise par le nombre EFFECTIF de sondages (n_eff) : dix sondages
+         de poids égal comptent pour 10, un sondage dominant et neuf
+         sondages anciens comptent pour à peine plus de 1. Moins il y a de
+         sondages récents, plus la marge est large.
+    Ce que la marge NE mesure PAS : l'erreur collective des instituts (tous
+    dans le même sens), ni l'évolution d'ici le vote. Cette incertitude-là,
+    plus grande, est traitée par le σ de probabilites.py."""
+    somme_w  = sum(w for _, w, _ in points)
+    somme_w2 = sum(w * w for _, w, _ in points)
+    if somme_w <= 0:
+        return None
+    n_eff = somme_w ** 2 / somme_w2
+
+    # Variance d'échantillonnage théorique moyenne (en points²)
+    var_echantillon = sum(w * p * (100 - p) / n for p, w, n in points) / somme_w
+
+    # Dispersion observée (estimateur sans biais pour poids de fiabilité)
+    if n_eff > 1:
+        var_observee = (sum(w * (p - moyenne) ** 2 for p, w, _ in points)
+                        / (somme_w - somme_w2 / somme_w))
+    else:
+        var_observee = 0.0
+
+    variance = max(var_observee, var_echantillon)
+    return 1.96 * math.sqrt(variance / n_eff)
+
+
 def calculer_moyennes(sondages, date_ref, plafond=PLAFOND_ECHANTILLON):
     """Moyenne pondérée par bloc des sondages fournis, la fraîcheur étant
     mesurée depuis date_ref. plafond=None calcule la série sans plafond.
-    Retourne (moyennes, details) — details sert à l'affichage."""
+    Retourne (moyennes, marges, details) — marges = demi-largeur de la marge
+    d'incertitude à 95 % (voir marge_incertitude) ; details sert à l'affichage."""
     numerateur_blocs   = defaultdict(float)
     denominateur_blocs = defaultdict(float)
+    points_blocs       = defaultdict(list)
     details = []
 
     for s in sondages:
@@ -170,6 +211,7 @@ def calculer_moyennes(sondages, date_ref, plafond=PLAFOND_ECHANTILLON):
         for bloc, score in s['scores'].items():
             numerateur_blocs[bloc]   += score * poids
             denominateur_blocs[bloc] += poids
+            points_blocs[bloc].append((score, poids, n_retenu))
 
         details.append({**s, 'rating': rating, 'fraicheur': fraic, 'poids': poids})
 
@@ -178,11 +220,15 @@ def calculer_moyennes(sondages, date_ref, plafond=PLAFOND_ECHANTILLON):
         for bloc in BLOCS
         if denominateur_blocs[bloc] > 0
     }
-    return moyennes, details
+    marges = {
+        bloc: marge_incertitude(points_blocs[bloc], moy)
+        for bloc, moy in moyennes.items()
+    }
+    return moyennes, marges, details
 
 
-moyennes, details = calculer_moyennes(sondages, DATE_REFERENCE)
-moyennes_sans_plafond, _ = calculer_moyennes(sondages, DATE_REFERENCE, plafond=None)
+moyennes, marges, details = calculer_moyennes(sondages, DATE_REFERENCE)
+moyennes_sans_plafond, _, _ = calculer_moyennes(sondages, DATE_REFERENCE, plafond=None)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -210,11 +256,17 @@ print('═' * 72)
 print()
 for bloc, moy in sorted(moyennes.items(), key=lambda x: -x[1]):
     barre = '█' * int(moy / 2)
+    m = marges[bloc]
     print(f"  {LIBELLES[bloc]:<14} {moy:>6.1f}%  {barre:<20} "
+          f"[{moy - m:>4.1f} – {moy + m:>4.1f}]  "
           f"(sans plafond : {moyennes_sans_plafond[bloc]:.1f}%)")
 print()
 total = sum(moyennes.values())
 print(f"  {'TOTAL':<14} {total:>6.1f}%")
+print()
+print("  [bas – haut] = marge d'incertitude à 95 % de la MOYENNE des sondages.")
+print("  Elle ne couvre pas l'erreur collective des instituts : le résultat")
+print("  réel peut sortir de cette fourchette (voir σ dans probabilites.py).")
 print()
 
 
@@ -252,7 +304,7 @@ for fichier, plafond in [(FICHIER_CSV, PLAFOND_ECHANTILLON),
         writer.writeheader()
         for date_point in dates_points:
             inclus = [s for s in sondages if s['date'] <= date_point]
-            moy_point, _ = calculer_moyennes(inclus, date_point, plafond)
+            moy_point, _, _ = calculer_moyennes(inclus, date_point, plafond)
             ligne = {'date_calcul': date_point.strftime('%Y-%m-%d')}
             ligne.update({LIBELLES[bloc]: round(m, 2) for bloc, m in moy_point.items()})
             ligne['total'] = round(sum(moy_point.values()), 2)
@@ -260,6 +312,32 @@ for fichier, plafond in [(FICHIER_CSV, PLAFOND_ECHANTILLON),
 
     print(f"  → {fichier} régénéré : {len(dates_points)} points "
           f"(du {dates_points[0]:%d/%m/%Y} au {dates_points[-1]:%d/%m/%Y})")
+
+# Marges d'incertitude (série plafonnée) dans un fichier À PART : probabilites.py
+# lit chaque colonne de historique_agregateur.csv comme un candidat, des
+# colonnes « bas/haut » y seraient prises pour des candidats.
+# Format : pour chaque candidat, moyenne, borne basse et borne haute — prêt
+# pour un graphique en courbes avec bandes (Flourish, Datawrapper…).
+FICHIER_CSV_MARGES = 'historique_agregateur_marges.csv'
+colonnes_marges = ['date_calcul']
+for b in BLOCS:
+    colonnes_marges += [LIBELLES[b], f"{LIBELLES[b]}_bas", f"{LIBELLES[b]}_haut"]
+
+with open(FICHIER_CSV_MARGES, 'w', newline='', encoding='utf-8') as f:
+    writer = csv.DictWriter(f, fieldnames=colonnes_marges)
+    writer.writeheader()
+    for date_point in dates_points:
+        inclus = [s for s in sondages if s['date'] <= date_point]
+        moy_point, marges_point, _ = calculer_moyennes(inclus, date_point)
+        ligne = {'date_calcul': date_point.strftime('%Y-%m-%d')}
+        for bloc, moy in moy_point.items():
+            nom = LIBELLES[bloc]
+            ligne[nom]           = round(moy, 2)
+            ligne[f"{nom}_bas"]  = round(moy - marges_point[bloc], 2)
+            ligne[f"{nom}_haut"] = round(moy + marges_point[bloc], 2)
+        writer.writerow(ligne)
+
+print(f"  → {FICHIER_CSV_MARGES} régénéré : {len(dates_points)} points")
 
 print(f"  ⚠ Rupture de série : Lisnard intégré au scénario principal "
       f"à partir du {DATE_BASCULE_LISNARD:%d/%m/%Y} (à signaler sur le graphique)")
