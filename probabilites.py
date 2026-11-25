@@ -127,7 +127,7 @@ def main():
     print("  Ce n'est PAS une prévision pour avril 2027.")
     print('═' * 72)
     print()
-    print(f"  {'Bloc':<12} {'Score':>6}   {'P(1er)':>7}   {'P(qualifié T2)':>15}")
+    print(f"  {'Candidat':<12} {'Score':>6}   {'P(1er)':>7}   {'P(qualifié T2)':>15}")
     print(f"  {'─' * 60}")
     for i in ordre_aff:
         print(f"  {blocs[i]:<12} {scores[i]:>5.1f}%   "
@@ -145,7 +145,7 @@ def main():
     print('─' * 72)
     print("  SENSIBILITÉ À σ — P(qualifié T2), pour voir l'effet du paramètre")
     print('─' * 72)
-    entete = "  {:<12}".format('Bloc') + ''.join(f"σ={s:<5}" for s in SIGMA_SENSIBILITE)
+    entete = "  {:<12}".format('Candidat') + ''.join(f"σ={s:<5}" for s in SIGMA_SENSIBILITE)
     print(entete)
     lignes_sens = {}
     for s in SIGMA_SENSIBILITE:

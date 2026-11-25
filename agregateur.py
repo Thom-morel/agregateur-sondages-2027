@@ -58,6 +58,23 @@ BLOCS = ['LFI', 'PS-PP', 'EELV', 'Centre', 'LR', 'Lisnard', 'RN', 'Reconquête']
 # graphique (ligne verticale).
 DATE_BASCULE_LISNARD = datetime(2026, 10, 15)
 
+# Étiquettes affichées (console et en-têtes des CSV). Le calcul et le fichier
+# Excel restent organisés par BLOC : une colonne = un espace politique, quel
+# que soit le candidat testé (les scénarios alternatifs y mettent Attal,
+# Hollande, Ruffin…). Seul l'affichage porte le nom du candidat de référence.
+# Attention : les points de mars-mai 2026 reposent en partie sur des sondages
+# testant Bardella et non Le Pen (voir Notes de la feuille T1).
+LIBELLES = {
+    'LFI':        'Mélenchon',
+    'PS-PP':      'Glucksmann',
+    'EELV':       'Tondelier',
+    'Centre':     'Philippe',
+    'LR':         'Retailleau',
+    'Lisnard':    'Lisnard',
+    'RN':         'Le Pen',
+    'Reconquête': 'Zemmour',
+}
+
 
 # ══════════════════════════════════════════════════════════════
 # ÉTAPE 1 — RATINGS (importés de calculer_rating.py)
@@ -193,7 +210,7 @@ print('═' * 72)
 print()
 for bloc, moy in sorted(moyennes.items(), key=lambda x: -x[1]):
     barre = '█' * int(moy / 2)
-    print(f"  {bloc:<14} {moy:>6.1f}%  {barre:<20} "
+    print(f"  {LIBELLES[bloc]:<14} {moy:>6.1f}%  {barre:<20} "
           f"(sans plafond : {moyennes_sans_plafond[bloc]:.1f}%)")
 print()
 total = sum(moyennes.values())
@@ -224,7 +241,7 @@ print()
 
 FICHIER_CSV              = 'historique_agregateur.csv'
 FICHIER_CSV_SANS_PLAFOND = 'historique_agregateur_sans_plafond.csv'
-colonnes    = ['date_calcul'] + BLOCS + ['total']
+colonnes    = ['date_calcul'] + [LIBELLES[b] for b in BLOCS] + ['total']
 
 dates_points = sorted({s['date'] for s in sondages})
 
@@ -237,7 +254,7 @@ for fichier, plafond in [(FICHIER_CSV, PLAFOND_ECHANTILLON),
             inclus = [s for s in sondages if s['date'] <= date_point]
             moy_point, _ = calculer_moyennes(inclus, date_point, plafond)
             ligne = {'date_calcul': date_point.strftime('%Y-%m-%d')}
-            ligne.update({bloc: round(m, 2) for bloc, m in moy_point.items()})
+            ligne.update({LIBELLES[bloc]: round(m, 2) for bloc, m in moy_point.items()})
             ligne['total'] = round(sum(moy_point.values()), 2)
             writer.writerow(ligne)
 
