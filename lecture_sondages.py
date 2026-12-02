@@ -8,7 +8,8 @@ Ce module ne calcule rien : il choisit, pour chaque sondage, l'hypothèse qui
 entre dans la moyenne, et la renvoie au format attendu par agregateur.py :
   {'institut', 'date', 'n', 'scores': {bloc: score}}
 
-Règle disponible pour l'instant :
+Règles :
+  'offre_par_camp' (en service depuis le 02/12/2026) : voir plus bas.
   'reference_actuelle' : l'hypothèse marquée « oui » dans la colonne
   « Ligne T1 actuelle », c'est-à-dire la ligne qu'occupait le sondage dans
   l'ancienne feuille T1 de sondages_2027.xlsx. Reproduit exactement l'ancien
@@ -66,41 +67,48 @@ def blocs_depuis_ligne(ligne, date_bascule_lisnard):
 
 
 # ──────────────────────────────────────────────────────────────
-# Règle « offre » (étape 2b, en préparation : pas encore utilisée par
-# agregateur.py). Pour chaque sondage, on retient l'hypothèse la plus proche
-# de l'offre de référence À LA DATE DU SONDAGE (onglet « Candidats »).
+# Règle « offre de référence » (étape 2b). L'offre à la date d'un sondage =
+# les candidats dont la période « Dans l'offre à partir du / Jusqu'au » de
+# l'onglet « Candidats » contient cette date.
 #
-# 1. Offre à la date d : candidats dont la période « Dans l'offre à partir
-#    du / Jusqu'au » contient d.
-# 2. Candidats EXIGÉS : ceux de l'offre qui pèsent (moyenne ≥ SEUIL_EXIGE
-#    points dans les hypothèses des FENETRE_JOURS précédents) ET que la
-#    plupart des instituts testent (présents dans au moins TAUX_TEST_MIN des
-#    sondages de la fenêtre). On n'exige pas un candidat que presque personne
-#    ne teste : cela exclurait la plupart des sondages.
-# 3. Hypothèses éligibles : celles qui contiennent tous les candidats exigés.
-# 4. Parmi elles : le moins de candidats HORS offre pesant au moins
-#    SEUIL_EXIGE points (ex. Hollande, Le Maire, Bardella après fin mai),
-#    puis le plus de candidats de l'offre, puis la ligne T1 actuelle.
-# 5. Aucune hypothèse éligible : le sondage est écarté (et signalé).
-# Ne sont jamais retenues : les lignes exclues (colonne « Exclu (motif) »)
-# et les lignes construites à la main, qu'aucun institut n'a publiées.
+# Candidats EXIGÉS à la date d : ceux de l'offre qui pèsent (moyenne ≥
+# SEUIL_EXIGE points dans les hypothèses des FENETRE_JOURS précédents) ET
+# que la plupart des instituts testent (dans au moins TAUX_TEST_MIN des
+# sondages de la fenêtre). On n'exige pas un candidat que presque personne
+# ne teste : cela exclurait la plupart des sondages.
+#
+# Variante retenue, « par camp » ('offre_par_camp') : pour chaque sondage et
+# chaque candidat de l'offre, le score est pris dans une hypothèse qui
+#   1. contient tous les candidats exigés de SON camp (gauche, centre-droite,
+#      RN-Reconquête ; pour un candidat « Hors bloc » : tous les exigés) ;
+#   2. représente, dans les AUTRES camps, chaque bloc où l'offre compte un
+#      candidat exigé, par au moins un candidat de ce bloc. Un Attal absent
+#      est toléré (Philippe représente le Centre) ; une hypothèse « candidat
+#      unique de la droite et du centre » ne l'est pas (un bloc entier manque).
+#      (Une première version, seuil de 5 points d'absents, écartait aussi les
+#      sondages du printemps où Attal, alors à 8-14 %, manquait : abandonnée
+#      le 02/12/2026.) ;
+#   3. a un total de 97 à 103 (une hypothèse avec vote blanc compté parmi
+#      les réponses, ou incomplète, n'est pas comparable) ;
+# puis, entre plusieurs hypothèses possibles : le moins de candidats hors
+# offre dans son camp, puis le plus de candidats de l'offre, puis la ligne
+# « Ligne T1 actuelle ». Aucune hypothèse possible : le sondage ne compte pas
+# pour ce candidat (il compte pour les autres).
+# Variante stricte ('offre', gardée pour comparaison) : une seule hypothèse
+# par sondage, qui doit contenir tous les exigés ; sinon le sondage est écarté.
+# Jamais retenues : lignes exclues (colonne « Exclu (motif) ») et lignes
+# construites à la main, qu'aucun institut n'a publiées.
 # ──────────────────────────────────────────────────────────────
 
-SEUIL_EXIGE   = 3.0    # points
-TAUX_TEST_MIN = 0.5    # part des sondages de la fenêtre
-FENETRE_JOURS = 30
+SEUIL_EXIGE       = 3.0    # points
+TAUX_TEST_MIN     = 0.5    # part des sondages de la fenêtre
+FENETRE_JOURS     = 30
+TOTAL_MIN, TOTAL_MAX = 97, 103
 
 NON_CANDIDATS = {'ID notice', 'Institut', 'Commanditaire', 'Début terrain', 'Fin terrain',
                  'Échantillon (tableur actuel)', 'Échantillon (source)', 'Hypothèse',
                  'Ligne T1 actuelle', 'Statut', 'Exclu (motif)', 'Total', 'Notes', 'Source'}
 
-
-# Variante « par camp » : le score d'un candidat est pris dans une hypothèse
-# qui contient tous les candidats exigés de SON camp (les autres camps
-# peuvent différer). Un sondage qui n'a pas testé, par exemple, Philippe et
-# Attal ensemble compte alors pour Le Pen ou Mélenchon, mais pas pour
-# Philippe ni Attal. Les candidats « Hors bloc » sont traités strictement
-# (tous les candidats exigés).
 CAMPS = {'LFI': 'gauche', 'PS-PP': 'gauche', 'EELV': 'gauche',
          'Centre': 'centre-droite', 'Droite': 'centre-droite',
          'RN': 'droite nationale', 'Reconquête': 'droite nationale'}
@@ -128,100 +136,116 @@ def lire_offre(fichier):
     return offre
 
 
-def _candidats(ligne):
-    return {k: v for k, v in ligne.items() if k not in NON_CANDIDATS and _score(v)}
-
-
-def exiges_a_la_date(sondages, cle, offre, dans_offre, seuil, taux_test, fenetre):
-    d = cle[1]
-    fen = [(k, h) for k, h in sondages.items() if 0 <= (d - k[1]).days <= fenetre]
-    exiges = []
-    for c in offre:
-        if not dans_offre(c, d):
-            continue
-        testes = [k for k, h in fen if any(_score(x.get(c)) for x in h)]
-        valeurs = [_score(x.get(c)) for _, h in fen for x in h if _score(x.get(c))]
-        if (valeurs and sum(valeurs) / len(valeurs) >= seuil
-                and len(testes) / len(fen) >= taux_test):
-            exiges.append(c)
-    return exiges
-
-
-def selection_par_camp(fichier, seuil=SEUIL_EXIGE, taux_test=TAUX_TEST_MIN, fenetre=FENETRE_JOURS,
-                       exclure=()):
-    """Pour chaque sondage et chaque candidat de l'offre, le score retenu.
-    Retourne (points, journal) ; points = [{institut, date, n, scores}]."""
-    offre = lire_offre(fichier)
-    blocs = lire_blocs(fichier)
-    camp = lambda c: CAMPS.get(blocs.get(c))
-    lignes = [l for l in lire_lignes(fichier)
-              if not l.get('Exclu (motif)') and 'construite' not in (l.get('Statut') or '')
-              and str(l.get('ID notice') or '') not in exclure]
-    sondages = {}
-    for l in lignes:
-        sondages.setdefault((l['Institut'], l['Fin terrain'], l.get('ID notice') or ''), []).append(l)
-
+def fonction_offre(offre):
+    """dans_offre(candidat, date) -> bool."""
     def dans_offre(c, d):
         if c not in offre:
             return False
         debut, fin = offre[c]
         return debut <= d and (fin is None or d <= fin)
+    return dans_offre
+
+
+def _candidats(ligne):
+    return {k: v for k, v in ligne.items() if k not in NON_CANDIDATS and _score(v)}
+
+
+def _sondages(fichier, exclure=()):
+    """Hypothèses sélectionnables, regroupées par sondage (institut, fin, notice)."""
+    sondages = {}
+    for l in lire_lignes(fichier):
+        if (l.get('Exclu (motif)') or 'construite' in (l.get('Statut') or '')
+                or str(l.get('ID notice') or '') in exclure):
+            continue
+        sondages.setdefault((l['Institut'], l['Fin terrain'], l.get('ID notice') or ''), []).append(l)
+    return sondages
+
+
+def exiges_a_la_date(sondages, cle, offre, dans_offre, seuil, taux_test, fenetre):
+    """(candidats exigés, moyenne récente de chaque candidat de l'offre)."""
+    d = cle[1]
+    fen = [(k, h) for k, h in sondages.items() if 0 <= (d - k[1]).days <= fenetre]
+    exiges, moyennes = [], {}
+    for c in offre:
+        if not dans_offre(c, d):
+            continue
+        testes = [k for k, h in fen if any(_score(x.get(c)) for x in h)]
+        valeurs = [_score(x.get(c)) for _, h in fen for x in h if _score(x.get(c))]
+        if valeurs:
+            moyennes[c] = sum(valeurs) / len(valeurs)
+            if moyennes[c] >= seuil and len(testes) / len(fen) >= taux_test:
+                exiges.append(c)
+    return exiges, moyennes
+
+
+def selection_par_camp(fichier, seuil=SEUIL_EXIGE, taux_test=TAUX_TEST_MIN, fenetre=FENETRE_JOURS,
+                       exclure=()):
+    """Pour chaque sondage et chaque candidat de l'offre, le score retenu.
+    Retourne (points, journal). points = [{institut, date, n, scores,
+    incomplets}] ; incomplets = {candidat: points d'exigés absents des autres
+    camps dans l'hypothèse retenue} (0 = offre complète)."""
+    offre = lire_offre(fichier)
+    blocs = lire_blocs(fichier)
+    camp = lambda c: CAMPS.get(blocs.get(c))
+    dans_offre = fonction_offre(offre)
+    sondages = _sondages(fichier, exclure)
 
     points, journal = [], []
     for cle, hyps in sorted(sondages.items(), key=lambda x: x[0][1]):
         d = cle[1]
-        exiges = exiges_a_la_date(sondages, cle, offre, dans_offre, seuil, taux_test, fenetre)
-        scores, sources = {}, {}
+        exiges, moyennes = exiges_a_la_date(sondages, cle, offre, dans_offre, seuil, taux_test, fenetre)
+        scores, sources, incomplets = {}, {}, {}
         candidats = {c for h in hyps for c in _candidats(h) if dans_offre(c, d)}
         for c in sorted(candidats):
-            requis = [x for x in exiges if camp(c) is None or camp(x) == camp(c)] + [c]
-            elig = [h for h in hyps if all(_score(h.get(x)) for x in requis)]
+            meme_camp = lambda x: camp(c) is None or camp(x) == camp(c)
+            requis = [x for x in exiges if meme_camp(x)] + [c]
+            absents_ailleurs = lambda h: sum(moyennes.get(x, 0) for x in exiges
+                                             if not meme_camp(x) and not _score(h.get(x)))
+            blocs_ailleurs = {blocs.get(x) for x in exiges if not meme_camp(x)}
+            represente = lambda h: all(any(blocs.get(y) == b for y in _candidats(h))
+                                       for b in blocs_ailleurs)
+            elig = [h for h in hyps
+                    if all(_score(h.get(x)) for x in requis)
+                    and represente(h)
+                    and TOTAL_MIN <= sum(_candidats(h).values()) <= TOTAL_MAX]
             if not elig:
                 continue
 
             def cout(h):
                 cands = _candidats(h)
-                meme_camp = lambda x: camp(c) is None or camp(x) == camp(c)
                 hors = [x for x, v in cands.items() if not dans_offre(x, d) and v >= seuil and meme_camp(x)]
-                return (len(hors), -sum(1 for x in cands if dans_offre(x, d)),
+                return (len(hors), absents_ailleurs(h), -sum(1 for x in cands if dans_offre(x, d)),
                         h.get('Ligne T1 actuelle') != 'oui')
             elig.sort(key=cout)
             scores[c] = _score(elig[0][c])
             sources[c] = elig[0]['Hypothèse']
+            incomplets[c] = round(absents_ailleurs(elig[0]), 2)
+        principale = None
         if scores:
-            # Échantillon : celui de l'hypothèse qui fournit le plus de scores
-            princ = max(hyps, key=lambda h: sum(1 for x in sources.values() if x == h['Hypothèse']))
-            n = princ.get('Échantillon (tableur actuel)') or princ.get('Échantillon (source)')
-            points.append({'institut': cle[0], 'date': d, 'n': n, 'scores': scores})
+            # Hypothèse principale (échantillon, ligne « référence » des
+            # exports) : celle qui fournit le plus de scores
+            principale = max(hyps, key=lambda h: sum(1 for x in sources.values() if x == h['Hypothèse']))
+            n = principale.get('Échantillon (tableur actuel)') or principale.get('Échantillon (source)')
+            points.append({'institut': cle[0], 'date': d, 'n': n, 'scores': scores,
+                           'incomplets': incomplets})
         journal.append({'sondage': cle, 'exiges': exiges, 'scores': scores, 'sources': sources,
+                        'incomplets': incomplets, 'principale': principale,
                         'ignores': sorted(candidats - set(scores))})
     return points, journal
 
 
 def selection_offre(fichier, seuil=SEUIL_EXIGE, taux_test=TAUX_TEST_MIN, fenetre=FENETRE_JOURS,
                     exclure=()):
-    """Retourne (retenues, journal) : la liste des hypothèses retenues (une
-    par sondage) et, pour chaque sondage, le détail du choix."""
+    """Variante stricte. Retourne (retenues, journal, dans_offre)."""
     offre = lire_offre(fichier)
-    lignes = [l for l in lire_lignes(fichier)
-              if not l.get('Exclu (motif)') and 'construite' not in (l.get('Statut') or '')
-              and str(l.get('ID notice') or '') not in exclure]
-    sondages = {}
-    for l in lignes:
-        cle = (l['Institut'], l['Fin terrain'], l.get('ID notice') or '')
-        sondages.setdefault(cle, []).append(l)
-
-    def dans_offre(c, d):
-        if c not in offre:
-            return False
-        debut, fin = offre[c]
-        return debut <= d and (fin is None or d <= fin)
-
+    dans_offre = fonction_offre(offre)
+    sondages = _sondages(fichier, exclure)
     retenues, journal = [], []
     for cle, hyps in sorted(sondages.items(), key=lambda x: x[0][1]):
         d = cle[1]
-        exiges = exiges_a_la_date(sondages, cle, offre, dans_offre, seuil, taux_test, fenetre)
-        eligibles = [h for h in hyps if all(_score(h.get(c)) for c in exiges)]
+        exiges, _ = exiges_a_la_date(sondages, cle, offre, dans_offre, seuil, taux_test, fenetre)
+        eligibles = [h for h in hyps if all(_score(h.get(c)) for c in exiges)
+                     and TOTAL_MIN <= sum(_candidats(h).values()) <= TOTAL_MAX]
         if not eligibles:
             journal.append({'sondage': cle, 'exiges': exiges, 'retenue': None,
                             'motif': 'aucune hypothèse ne contient tous les candidats exigés'})
@@ -243,13 +267,25 @@ def selection_offre(fichier, seuil=SEUIL_EXIGE, taux_test=TAUX_TEST_MIN, fenetre
     return retenues, journal, dans_offre
 
 
+def hypotheses_principales(fichier, regle):
+    """Ensemble des hypothèses « de référence », une par sondage, pour les
+    exports : (institut, fin de terrain, notice, intitulé)."""
+    cle = lambda l: (l['Institut'], l['Fin terrain'], l.get('ID notice') or '', l['Hypothèse'])
+    if regle == 'reference_actuelle':
+        return {cle(l) for l in lire_lignes(fichier) if l.get('Ligne T1 actuelle') == 'oui'}
+    if regle == 'offre_par_camp':
+        return {cle(j['principale']) for j in selection_par_camp(fichier)[1] if j['principale']}
+    raise ValueError(f'Règle inconnue : {regle}')
+
+
 def lire_sondages(fichier, regle='reference_actuelle',
                   date_bascule_lisnard=datetime(2026, 10, 15), exclure=()):
-    """Un sondage par entrée, au format d'agregateur.py."""
+    """Un sondage par entrée, au format d'agregateur.py :
+    {institut, date, n, scores}. Scores par BLOC pour 'reference_actuelle'
+    (ancienne convention), par CANDIDAT pour les règles « offre »."""
     if regle == 'offre_par_camp':
         return selection_par_camp(fichier, exclure=exclure)[0]
     if regle == 'offre':
-        # Scores par CANDIDAT (et non par bloc), limités à l'offre de la date
         retenues, _, dans_offre = selection_offre(fichier, exclure=exclure)
         out = []
         for l in retenues:

@@ -46,6 +46,8 @@ Conversion en poids : inverse de l'erreur (ou inverse du carré), normalisé par
 
 Décroissance exponentielle. Chaque jour réduit le poids du sondage. Paramètre : demi-vie, à fixer entre 10 et 30 jours (plus courte à l'approche du scrutin). Point de départ suggéré : 14 jours.
 
+**Décision du 02/12/2026** : demi-vie maintenue à 14 jours. À raccourcir début 2027, quand les sondages deviendront très fréquents (rollings sur trois jours), selon un calendrier fixé à l'avance et appliqué aussi aux trois campagnes du comparateur. Repère : *Le Monde* se comporte comme une demi-vie d'environ 5 à 7 jours appliquée à la moyenne de toutes les hypothèses (reconstitution du 02/12/2026). Au même moment, il faudra dédoublonner les vagues de rolling dans l'agrégateur, comme le fait déjà le comparateur (un sondage par institut tous les 4 jours au plus), sinon un institut publiant chaque jour pèserait plusieurs fois avec les mêmes répondants.
+
 ```
 poids_fraîcheur = 0.5 ^ (jours_écoulés / demi_vie)
 ```
@@ -146,8 +148,10 @@ Depuis le 02/12/2026, `agregateur.py` lit `sondages_2027_toutes_hypotheses.xlsx`
 
 - **Étape 1 (faite)** : fichier construit par `migration/construire.py` à partir d'un export CSV de sondages (`migration/polls_2026-12-02_04h18.csv`) et de l'ancien tableur, prioritaire en cas d'écart. Le script refuse d'écraser le fichier sans `--force` : celui-ci est désormais le fichier de saisie.
 - **Étape 2a (faite)** : règle `reference_actuelle` = l'hypothèse marquée « Ligne T1 actuelle ». Les trois CSV produits sont identiques, octet pour octet, à ceux de l'ancien code.
-- **Étape 2b (en préparation)** : règle fondée sur l'offre de référence datée de l'onglet « Candidats » (`offre` ou `offre_par_camp` dans `lecture_sondages.py`). Aperçu sans effet sur les fichiers publiés : `python3 migration/apercu_2b.py`.
-- `sondages_2027.xlsx` n'est plus lu par l'agrégateur, mais le comparateur `historique-elections` le lit encore. Sa migration fait partie de l'étape 2b.
+- **Étape 2b (activée le 02/12/2026)** : `REGLE_SELECTION = 'offre_par_camp'`. L'offre de référence est lue dans l'onglet « Candidats » (colonnes « Dans l'offre à partir du / Jusqu'au », tenues à jour à chaque déclaration ou retrait). Pour chaque candidat, le score vient de l'hypothèse la plus proche de l'offre, complète dans son camp ; dans les autres camps, chaque bloc doit être représenté (écarte les hypothèses « candidat unique de la droite et du centre ») ; total entre 97 et 103. Détail et seuils dans `lecture_sondages.py`. Les CSV ont désormais une colonne par candidat (la somme des moyennes dépasse 100 : chaque candidat est moyenné sur les sondages qui le testent). Le terminal affiche un contrôle non publié : part de la moyenne de chaque candidat issue d'hypothèses où l'offre des autres camps était incomplète.
+- Saisie d'un nouveau sondage : toutes ses hypothèses, sans rien marquer ; la colonne « Ligne T1 actuelle » ne sert plus qu'à l'ancienne règle.
+- Le comparateur `historique-elections` lit aussi le nouveau fichier depuis le 02/12/2026, par le même module (`REGLE_2027` dans son `agreger.py` doit rester égale à `REGLE_SELECTION`). `sondages_2027.xlsx` n'est plus lu par aucun script : il est conservé comme archive, on n'y saisit plus rien.
+- Le comparateur regroupe les scores par candidat en blocs d'après l'onglet « Candidats » (Centre = Philippe + Attal, Droite = Retailleau + Lisnard).
 
 ## Scénario de référence 2027 et ruptures de série (ancien tableur)
 

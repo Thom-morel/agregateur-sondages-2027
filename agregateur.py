@@ -24,7 +24,7 @@ from collections import defaultdict
 # Source unique du calcul de rating (voir calculer_rating.py)
 from calculer_rating import calculer_ratings
 # Lecture du tableur « toutes hypothèses » et choix de l'hypothèse retenue
-from lecture_sondages import lire_sondages
+import lecture_sondages
 
 # ══════════════════════════════════════════════════════════════
 # PARAMÈTRES — modifier ici si besoin
@@ -45,12 +45,12 @@ PLAFOND_ECHANTILLON = 3000
 # Les paramètres du rating historique (référence, demi-vies, minimum de
 # scrutins) vivent désormais dans calculer_rating.py — source unique.
 
-# Blocs politiques suivis (colonnes du fichier sondages)
-# 'Lisnard' est suivi à part de 'LR' (Retailleau) : il prend aussi des voix au
-# Centre et au RN, une fusion « droite » ne serait donc pas comparable à LR seul.
+# Blocs suivis avec l'ancienne règle 'reference_actuelle' uniquement. Avec la
+# règle « offre » (en service), on suit les CANDIDATS : la liste est lue dans
+# le tableur (onglet « Candidats »), voir ÉTAPE 2.
 BLOCS = ['LFI', 'PS-PP', 'EELV', 'Centre', 'LR', 'Lisnard', 'RN', 'Reconquête']
 
-# RUPTURE DE SÉRIE — à partir de cette date, la ligne principale de chaque
+# (Ancienne règle seulement.) RUPTURE DE SÉRIE — à partir de cette date, la ligne principale de chaque
 # sondage inclut Lisnard quand l'institut a testé la configuration
 # Philippe + Glucksmann + Retailleau + Lisnard. Avant, sa colonne est vide
 # (ignorée). Pendant quelques semaines (demi-vie de 14 jours), la moyenne
@@ -97,15 +97,30 @@ RATING_DEFAUT = min(ratings.values()) if ratings else 0.5
 # Le tableur contient TOUTES les hypothèses testées (une ligne chacune).
 # lecture_sondages.py choisit, pour chaque sondage, celle qui entre dans la
 # moyenne, selon REGLE_SELECTION :
-#   'reference_actuelle' : la ligne qu'occupait le sondage dans l'ancienne
-#   feuille T1 de sondages_2027.xlsx (colonne « Ligne T1 actuelle »).
-#   Reproduit exactement le calcul d'avant la migration (vérifié le
-#   02/12/2026 : les trois CSV sont identiques octet pour octet).
+#   'offre_par_camp' (depuis le 02/12/2026) : pour chaque candidat, le score
+#   de l'hypothèse la plus proche de l'offre de référence à la date du
+#   sondage (onglet « Candidats » : qui est candidat, de quand à quand),
+#   exigée complète dans son propre camp. Détail dans lecture_sondages.py.
+#   'reference_actuelle' : l'ancienne règle (ligne « Ligne T1 actuelle »,
+#   scores par bloc), gardée pour comparaison.
 # Une cellule vide ou à 0 = candidat non testé (ignoré, pour ne pas tirer la
 # moyenne vers le bas).
-REGLE_SELECTION = 'reference_actuelle'
+# NB : le comparateur historique-elections applique la même règle
+# (REGLE_2027 dans son agreger.py) : changer les deux à la fois.
+REGLE_SELECTION = 'offre_par_camp'
 
-sondages = lire_sondages(FICHIER_SONDAGES, REGLE_SELECTION, DATE_BASCULE_LISNARD)
+sondages = lecture_sondages.lire_sondages(FICHIER_SONDAGES, REGLE_SELECTION, DATE_BASCULE_LISNARD)
+
+if REGLE_SELECTION == 'reference_actuelle':
+    SUIVIS = BLOCS
+    suivi_a_la_date = lambda c, d: True
+else:
+    # Candidats suivis = tous ceux qui ont un score. Un candidat n'a de
+    # moyenne qu'aux dates où il est dans l'offre de référence (Bardella
+    # jusqu'à fin mai, Ruffin jusqu'à son retrait…).
+    suivi_a_la_date = lecture_sondages.fonction_offre(lecture_sondages.lire_offre(FICHIER_SONDAGES))
+    SUIVIS = sorted({c for s in sondages for c in s['scores']})
+    LIBELLES = {c: c for c in SUIVIS}
 
 
 # ══════════════════════════════════════════════════════════════
@@ -183,8 +198,8 @@ def calculer_moyennes(sondages, date_ref, plafond=PLAFOND_ECHANTILLON):
 
     moyennes = {
         bloc: numerateur_blocs[bloc] / denominateur_blocs[bloc]
-        for bloc in BLOCS
-        if denominateur_blocs[bloc] > 0
+        for bloc in SUIVIS
+        if denominateur_blocs[bloc] > 0 and suivi_a_la_date(bloc, date_ref)
     }
     marges = {
         bloc: marge_incertitude(points_blocs[bloc], moy)
@@ -195,6 +210,12 @@ def calculer_moyennes(sondages, date_ref, plafond=PLAFOND_ECHANTILLON):
 
 moyennes, marges, details = calculer_moyennes(sondages, DATE_REFERENCE)
 moyennes_sans_plafond, _, _ = calculer_moyennes(sondages, DATE_REFERENCE, plafond=None)
+
+# Colonnes des CSV : candidats dans l'ordre de la moyenne actuelle, puis ceux
+# qui ne sont plus dans l'offre (ancienne règle : ordre fixe des blocs)
+if REGLE_SELECTION != 'reference_actuelle':
+    SUIVIS = (sorted(moyennes, key=lambda c: -moyennes[c])
+              + sorted(c for c in SUIVIS if c not in moyennes))
 
 
 # ══════════════════════════════════════════════════════════════
@@ -259,7 +280,7 @@ print()
 
 FICHIER_CSV              = 'historique_agregateur.csv'
 FICHIER_CSV_SANS_PLAFOND = 'historique_agregateur_sans_plafond.csv'
-colonnes    = ['date_calcul'] + [LIBELLES[b] for b in BLOCS] + ['total']
+colonnes    = ['date_calcul'] + [LIBELLES[b] for b in SUIVIS] + ['total']
 
 dates_points = sorted({s['date'] for s in sondages})
 
@@ -286,7 +307,7 @@ for fichier, plafond in [(FICHIER_CSV, PLAFOND_ECHANTILLON),
 # pour un graphique en courbes avec bandes (Flourish, Datawrapper…).
 FICHIER_CSV_MARGES = 'historique_agregateur_marges.csv'
 colonnes_marges = ['date_calcul']
-for b in BLOCS:
+for b in SUIVIS:
     colonnes_marges += [LIBELLES[b], f"{LIBELLES[b]}_bas", f"{LIBELLES[b]}_haut"]
 
 with open(FICHIER_CSV_MARGES, 'w', newline='', encoding='utf-8') as f:
@@ -305,5 +326,24 @@ with open(FICHIER_CSV_MARGES, 'w', newline='', encoding='utf-8') as f:
 
 print(f"  → {FICHIER_CSV_MARGES} régénéré : {len(dates_points)} points")
 
-print(f"  ⚠ Rupture de série : Lisnard intégré au scénario principal "
-      f"à partir du {DATE_BASCULE_LISNARD:%d/%m/%Y} (à signaler sur le graphique)")
+if REGLE_SELECTION == 'reference_actuelle':
+    print(f"  ⚠ Rupture de série : Lisnard intégré au scénario principal "
+          f"à partir du {DATE_BASCULE_LISNARD:%d/%m/%Y} (à signaler sur le graphique)")
+else:
+    # Contrôle pour le rédacteur (non publié) : part de la moyenne de chaque
+    # candidat qui vient d'hypothèses où l'offre des AUTRES camps n'était pas
+    # complète (ex. sondage sans Attal pour la moyenne de Le Pen). Au-delà
+    # d'un tiers, prudence avant de commenter un mouvement d'un point.
+    poids_tot, poids_inc = defaultdict(float), defaultdict(float)
+    for d in details:
+        for c in d['scores']:
+            poids_tot[c] += d['poids']
+            if d.get('incomplets', {}).get(c):
+                poids_inc[c] += d['poids']
+    print()
+    print("  CONTRÔLE (non publié) — part de la moyenne issue d'hypothèses où l'offre")
+    print("  des autres camps était incomplète :")
+    for c in sorted(moyennes, key=lambda c: -moyennes[c]):
+        part = poids_inc[c] / poids_tot[c] if poids_tot[c] else 0
+        alerte = '  ⚠ prudence sur les petits mouvements' if part > 1 / 3 else ''
+        print(f"    {c:<14} {part:>4.0%}{alerte}")
