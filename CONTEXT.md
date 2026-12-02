@@ -140,7 +140,16 @@ Un fichier Excel par scrutin (ou un fichier unique avec une feuille par scrutin)
 
 Un template Excel a déjà été produit (template_sondages.xlsx).
 
-## Scénario de référence 2027 et ruptures de série
+## Migration vers le tableur « toutes hypothèses » (décembre 2026)
+
+Depuis le 02/12/2026, `agregateur.py` lit `sondages_2027_toutes_hypotheses.xlsx` (une ligne par hypothèse testée, une colonne par candidat, petits candidats compris) via `lecture_sondages.py`, qui choisit l'hypothèse retenue pour chaque sondage.
+
+- **Étape 1 (faite)** : fichier construit par `migration/construire.py` à partir d'un export CSV de sondages (`migration/polls_2026-12-02_04h18.csv`) et de l'ancien tableur, prioritaire en cas d'écart. Le script refuse d'écraser le fichier sans `--force` : celui-ci est désormais le fichier de saisie.
+- **Étape 2a (faite)** : règle `reference_actuelle` = l'hypothèse marquée « Ligne T1 actuelle ». Les trois CSV produits sont identiques, octet pour octet, à ceux de l'ancien code.
+- **Étape 2b (en préparation)** : règle fondée sur l'offre de référence datée de l'onglet « Candidats » (`offre` ou `offre_par_camp` dans `lecture_sondages.py`). Aperçu sans effet sur les fichiers publiés : `python3 migration/apercu_2b.py`.
+- `sondages_2027.xlsx` n'est plus lu par l'agrégateur, mais le comparateur `historique-elections` le lit encore. Sa migration fait partie de l'étape 2b.
+
+## Scénario de référence 2027 et ruptures de série (ancien tableur)
 
 La feuille « T1 — intentions de vote » de `sondages_2027.xlsx` contient UNE ligne par sondage : la configuration de référence. Les autres configurations vont dans « T1 — scénarios alternatifs » (non agrégées). Critère de choix : l'hypothèse testée par l'ensemble des instituts. Une cellule vide ou à 0 signifie « bloc non testé ».
 

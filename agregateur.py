@@ -15,7 +15,6 @@ Usage :
   python3 agregateur.py
 """
 
-import openpyxl
 import math
 import csv
 import os
@@ -23,13 +22,15 @@ from datetime import datetime
 from collections import defaultdict
 
 # Source unique du calcul de rating (voir calculer_rating.py)
-from calculer_rating import calculer_ratings, normaliser_date
+from calculer_rating import calculer_ratings
+# Lecture du tableur « toutes hypothèses » et choix de l'hypothèse retenue
+from lecture_sondages import lire_sondages
 
 # ══════════════════════════════════════════════════════════════
 # PARAMÈTRES — modifier ici si besoin
 # ══════════════════════════════════════════════════════════════
 
-FICHIER_SONDAGES = 'sondages_2027.xlsx'
+FICHIER_SONDAGES = 'sondages_2027_toutes_hypotheses.xlsx'
 FICHIER_RATING   = 'template_sondages.xlsx'
 
 DATE_REFERENCE   = datetime.today()   # aujourd'hui par défaut
@@ -93,53 +94,18 @@ RATING_DEFAUT = min(ratings.values()) if ratings else 0.5
 # ÉTAPE 2 — LECTURE DES SONDAGES 2027
 # ══════════════════════════════════════════════════════════════
 
-wb = openpyxl.load_workbook(FICHIER_SONDAGES, data_only=True)
-ws = wb['T1 — intentions de vote']
+# Le tableur contient TOUTES les hypothèses testées (une ligne chacune).
+# lecture_sondages.py choisit, pour chaque sondage, celle qui entre dans la
+# moyenne, selon REGLE_SELECTION :
+#   'reference_actuelle' : la ligne qu'occupait le sondage dans l'ancienne
+#   feuille T1 de sondages_2027.xlsx (colonne « Ligne T1 actuelle »).
+#   Reproduit exactement le calcul d'avant la migration (vérifié le
+#   02/12/2026 : les trois CSV sont identiques octet pour octet).
+# Une cellule vide ou à 0 = candidat non testé (ignoré, pour ne pas tirer la
+# moyenne vers le bas).
+REGLE_SELECTION = 'reference_actuelle'
 
-# Repérer les colonnes par leur en-tête
-col_index = {}
-for c in range(1, ws.max_column + 1):
-    val = ws.cell(1, c).value
-    if val:
-        col_index[val.replace('\n', ' ').strip()] = c
-
-COL_INSTITUT  = col_index.get('Institut')
-COL_DATE      = col_index.get('Date terrain (fin)')
-COL_ECHAN     = col_index.get('Échantillon')
-COL_CANDIDAT  = col_index.get('Candidat testé (Centre)')
-
-sondages = []
-for r in range(2, ws.max_row + 1):
-    inst = ws.cell(r, COL_INSTITUT).value
-    if not inst:
-        continue
-    date = normaliser_date(ws.cell(r, COL_DATE).value)
-    n    = ws.cell(r, COL_ECHAN).value
-    if not date or not n:
-        continue
-
-    scores = {}
-    for bloc in BLOCS:
-        c = col_index.get(bloc)
-        if c:
-            v = ws.cell(r, c).value
-            # Un 0 signale un bloc NON testé dans cette hypothèse (ex : PS non
-            # mesuré par l'institut), pas un score réel de 0 %. On l'ignore
-            # pour ne pas tirer artificiellement la moyenne du bloc vers le bas.
-            if isinstance(v, (int, float)) and v > 0:
-                scores[bloc] = v
-
-    if not scores:
-        continue
-
-    sondages.append({
-        'institut': inst,
-        'date':     date,
-        'n':        n,
-        'scores':   scores,
-    })
-
-sondages.sort(key=lambda s: s['date'])
+sondages = lire_sondages(FICHIER_SONDAGES, REGLE_SELECTION, DATE_BASCULE_LISNARD)
 
 
 # ══════════════════════════════════════════════════════════════
