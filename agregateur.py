@@ -233,6 +233,20 @@ for d in details:
     print(f"  {d['institut']:<22} {d['date'].strftime('%d/%m/%Y'):>12} "
           f"{d['n']:>6} {d['rating']:>8.3f} {d['fraicheur']:>8.3f} {d['poids']:>8.1f}")
 
+# Avertissement : institut absent de la base des ratings (souvent une faute
+# de saisie, ex. « Opinionway »). Sans effet sur le calcul.
+inconnus = defaultdict(list)
+for d in details:
+    if d['institut'] not in ratings:
+        inconnus[d['institut']].append(d['date'].strftime('%d/%m/%Y'))
+if inconnus:
+    print()
+    print(f"  ⚠ INSTITUT ABSENT DE LA BASE DES RATINGS — rating par défaut "
+          f"({RATING_DEFAUT:.3f}) appliqué :")
+    for inst, dates in sorted(inconnus.items(), key=lambda x: str(x[0])):
+        print(f"    « {inst} » : sondage(s) du {', '.join(dates)}")
+    print("    Vérifier l'orthographe dans le tableur (majuscules comprises).")
+
 print()
 print('═' * 72)
 print(f"MOYENNE PONDÉRÉE — T1 PRÉSIDENTIELLE 2027")
